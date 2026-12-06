@@ -7,11 +7,14 @@ inputs:
   certificate-password:
     description: Password protecting the PKCS#12 export.
     required: true
-  apple-id:
-    description: Apple account used for notarization.
+  api-key:
+    description: Raw unencrypted PKCS#8 PEM (.p8) for an App Store Connect team API key.
     required: true
-  app-specific-password:
-    description: Apple app-specific password used only to create a temporary notarytool profile.
+  api-key-id:
+    description: Ten-character App Store Connect team API key ID.
+    required: true
+  api-issuer-id:
+    description: App Store Connect team API issuer UUID.
     required: true
   team-id:
     description: Expected ten-character Apple Developer Team ID.

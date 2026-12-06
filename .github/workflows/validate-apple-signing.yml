@@ -25,8 +25,9 @@ jobs:
         with:
           certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          apple-id: ${{ secrets.APPLE_ID }}
-          app-specific-password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          api-key: ${{ secrets.APPLE_API_KEY }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer-id: ${{ secrets.APPLE_API_ISSUER_ID }}
           team-id: ${{ secrets.APPLE_TEAM_ID }}
           signing-identity: ${{ vars.APPLE_SIGNING_IDENTITY }}
       - name: Remove credentials
@@ -36,5 +37,5 @@ jobs:
           state-path: ${{ steps.apple.outputs.state-path }}
       - name: Record result
         run: |
-          printf '%s\n' 'Certificate, private key, publisher identity, and Apple notarization credentials validated.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'Certificate, private key, publisher identity, and App Store Connect team API credentials validated.' >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' 'No binary was signed and no notarization submission was created. Signing is reserved for release preparation.' >> "$GITHUB_STEP_SUMMARY"

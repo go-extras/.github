@@ -17,16 +17,29 @@ and the public identity is configured in
 | --- | --- | --- |
 | `APPLE_CERTIFICATE_BASE64` | Secret | Base64 of a `.p12` export containing the Developer ID Application certificate **and its private key**. |
 | `APPLE_CERTIFICATE_PASSWORD` | Secret | Password protecting that `.p12` export. |
-| `APPLE_ID` | Secret | Apple account authorized to notarize for the team. |
-| `APPLE_APP_SPECIFIC_PASSWORD` | Secret | An app-specific password for that Apple account. |
+| `APPLE_API_KEY` | Secret | Raw, unencrypted PKCS#8 PEM contents of the App Store Connect **team** API key `.p8` file, including the BEGIN/END lines. **Do not Base64-encode it.** |
+| `APPLE_API_KEY_ID` | Secret | The ten-character Key ID for that API key. |
+| `APPLE_API_ISSUER_ID` | Secret | The App Store Connect team Issuer ID, in UUID form. |
 | `APPLE_TEAM_ID` | Secret | The expected ten-character Team ID, matching the certificate. |
 | `APPLE_SIGNING_IDENTITY` | Variable | Exact Developer ID Application certificate common name shown above. |
 
-The initial configuration has `REPLACE_ME_*` placeholders for the certificate,
-its export password, and the app-specific password. The Apple ID, Team ID,
-and signing identity are configured. Replace the three placeholders before
-validating credentials or preparing a signed release. The action fails
-explicitly when any input is absent or remains a placeholder.
+This uses the same API key secret names as the existing `stokaro` release
+workflows. Reuse an existing working team API key for the same Apple Developer
+team if its `.p8` file is available. **To finish the current migration, replace
+the three newly created API placeholders: `APPLE_API_KEY`, `APPLE_API_KEY_ID`,
+and `APPLE_API_ISSUER_ID`.** Existing certificate secrets have been retained;
+their current values are not readable. Keep any valid certificate settings.
+The Team ID and signing identity are already configured. Replace any remaining
+`REPLACE_ME_*` values before validating
+credentials or preparing a signed release. The action fails explicitly when any
+required input is absent or remains a placeholder.
+
+The Team ID identifies the expected code-signing publisher. The API Issuer ID is
+a different value: it identifies the App Store Connect team used for
+notarization authentication. This workflow uses a team API key and does not
+require an Apple ID or an app-specific password. Existing `APPLE_ID` and
+`APPLE_APP_SPECIFIC_PASSWORD` secrets can remain stored; the action does not read
+them.
 
 The configured scope is **Public repositories**, including future public
 repositories in `go-extras`. The current GitHub Free organization plan does not
@@ -36,7 +49,11 @@ to a plan that supports organization settings for private repositories.
 Organization secrets become usable configuration; each project's release
 workflow still needs to call the signing action explicitly.
 
-## Replace the three placeholders
+## Supply the certificate and API key settings
+
+For the API key migration, complete the [team API key settings](#app-store-connect-team-api-key)
+below. The certificate instructions are for initial setup or certificate rotation;
+there is no need to repeat them if those two secrets already hold valid values.
 
 ### Certificate and private key
 
@@ -62,15 +79,27 @@ Open the organization secrets page, edit `APPLE_CERTIFICATE_BASE64`, and replace
 its value with the clipboard contents. Edit `APPLE_CERTIFICATE_PASSWORD` and
 enter the export password. Keep the existing repository access scope.
 
-### Notarization authentication
+### App Store Connect team API key
 
-In [Apple Account](https://account.apple.com/), use **Sign-In and Security →
-App-Specific Passwords** to create a password for `go-extras`, or use the existing
-dedicated notarization password if it is still available and valid. Replace
-`APPLE_APP_SPECIFIC_PASSWORD` with that value.
+In [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api),
+open **Users and Access → Integrations → App Store Connect API → Team Keys**.
+Use the existing team key already authorized for notarization, or create a team
+key with the required access for that Apple Developer team. This workflow expects
+the team key's Key ID and the team's Issuer ID.
 
-The `.p12` password, app-specific password, and normal Apple account password
-are different values. Only the first two are stored in the secrets above.
+Set these three organization secrets:
+
+1. `APPLE_API_KEY`: the complete raw text from `AuthKey_<KEY_ID>.p8`, including
+   `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----`. Preserve the
+   line breaks. To copy it on macOS, use `pbcopy < /path/to/AuthKey_KEYID.p8`.
+2. `APPLE_API_KEY_ID`: the Key ID shown next to that key in App Store Connect.
+3. `APPLE_API_ISSUER_ID`: the Issuer ID shown on the Team Keys page. This is a
+   UUID, not the ten-character Apple Developer Team ID.
+
+The `.p8` is a private key, separate from the Developer ID certificate's `.p12`
+export and its password. Apple only offers the API private key for download once.
+If the existing `.p8` file is unavailable, create and securely retain a new team
+key; GitHub settings do not expose saved secret values for reading or copying.
 Do not paste a certificate, private key, or password into an issue, pull request,
 workflow file, or workflow dispatch input.
 
@@ -84,16 +113,21 @@ base64 -i /path/to/developer-id.p12 |
   gh secret set APPLE_CERTIFICATE_BASE64 --org go-extras --visibility all
 
 gh secret set APPLE_CERTIFICATE_PASSWORD --org go-extras --visibility all
-gh secret set APPLE_APP_SPECIFIC_PASSWORD --org go-extras --visibility all
+
+gh secret set APPLE_API_KEY --org go-extras --visibility all < /path/to/AuthKey_KEYID.p8
+gh secret set APPLE_API_KEY_ID --org go-extras --visibility all
+gh secret set APPLE_API_ISSUER_ID --org go-extras --visibility all
 ```
 
 The GitHub CLI calls this scope `all`. On the current Free organization plan,
 the UI labels the effective scope **Public repositories**; private repositories
 still cannot consume organization secrets.
 
-The two final commands prompt for values. This avoids placing passwords in shell
-arguments or command history. Existing GitHub secret values cannot be read back;
-the UI and CLI replace them with newly supplied values.
+Commands without redirected input prompt for values. This avoids placing
+passwords or key contents in shell arguments or command history. The `.p12`
+export is Base64-encoded; the `.p8` is supplied as raw PEM text. Existing GitHub
+secret values cannot be read back; the UI and CLI replace them with newly
+supplied values.
 
 ## Validate credentials without signing software
 
@@ -101,11 +135,13 @@ Open [Validate Apple signing credentials](https://github.com/go-extras/.github/a
 select **Run workflow**, and keep branch **master**. The workflow is manual-only
 and refuses other branches. It does the following:
 
-1. Reject missing or placeholder values.
+1. Reject missing or placeholder values, malformed API key identifiers, and API
+   keys that are not unencrypted EC P-256 PKCS#8 PEM.
 2. Create a temporary keychain with a random password and restricted file permissions.
 3. Import the certificate/private key and find one valid identity matching the configured publisher.
 4. Check the certificate's Team ID, validity interval, and Developer ID Application certificate extension.
-5. Run `notarytool store-credentials` to validate the Apple account credentials and save a temporary profile.
+5. Run `notarytool store-credentials` with `--key`, `--key-id`, and `--issuer` to validate the team
+   API credentials and save a temporary profile.
 6. Restore the original keychain search list and delete the temporary credentials.
 
 This workflow never invokes `codesign` or `notarytool submit`. A passing result
@@ -139,8 +175,9 @@ The following step configuration shows the action interface. Replace
   with:
     certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
     certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-    apple-id: ${{ secrets.APPLE_ID }}
-    app-specific-password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+    api-key: ${{ secrets.APPLE_API_KEY }}
+    api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+    api-issuer-id: ${{ secrets.APPLE_API_ISSUER_ID }}
     team-id: ${{ secrets.APPLE_TEAM_ID }}
     signing-identity: ${{ vars.APPLE_SIGNING_IDENTITY }}
 ```
@@ -169,8 +206,12 @@ tests or uploading artifacts:
 Automatic post-job cleanup is registered as a fallback and is safe after explicit
 early cleanup. Only one setup instance should be active at a time in a job. Do not
 alter the keychain search list between setup and cleanup. The default keychain is
-not changed. The temporary `.p12` is removed immediately after import, and the
-keychain has a two-hour unlock timeout.
+not changed. The temporary `.p12` is removed immediately after certificate
+import. The API key `.p8` is created exclusively as a regular file with mode
+`0600` in the action's `0700` directory, then removed immediately after
+`notarytool store-credentials`, including when authentication fails. Subsequent
+notarization commands use only the keychain profile. The keychain has a two-hour
+unlock timeout.
 
 ## Responsibilities of each release pipeline
 
@@ -218,9 +259,12 @@ publisher verification policy. Run the manual credential validation before the
 next release. Existing projects using the organization settings receive the new
 credentials without copying them into each repository.
 
-To rotate notarization credentials, create a replacement app-specific password,
-update `APPLE_APP_SPECIFIC_PASSWORD`, validate it, and then retire the previous
-password. Keep certificate exports and their passwords in the owner's secure
+To rotate notarization credentials, create a replacement App Store Connect team
+API key, update `APPLE_API_KEY` and `APPLE_API_KEY_ID`, and confirm that
+`APPLE_API_ISSUER_ID` identifies the same team. Validate the replacement before
+revoking the previous key. A change of Apple Developer team also requires
+matching publisher certificate settings and verification policy. Keep certificate
+exports, their passwords, and the original `.p8` files in the owner's secure
 backup; GitHub secrets are not a recoverable credential backup.
 
 For a configuration rollback, restore the previous still-valid certificate
@@ -237,5 +281,6 @@ qualified release artifacts; do not restore it as a rollback.
 - [GitHub: Action metadata syntax and post actions](https://docs.github.com/en/actions/reference/workflows-and-actions/metadata-syntax)
 - [Apple: Customizing the notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 - [Apple TN3147: Migrating to the latest notarization tool](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+- [Apple: Creating API Keys for App Store Connect API](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api)
 - [Apple TN3127: Inside Code Signing: Requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
 - [Apple DTS: Testing a Notarised Product](https://developer.apple.com/forums/thread/130560)

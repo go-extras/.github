@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { createPrivateKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 
 const PREFIX = 'go-extras-apple-signing-';
 const INPUT_NAMES = [
-  'certificate-base64', 'certificate-password', 'apple-id',
-  'app-specific-password', 'team-id', 'signing-identity',
+  'certificate-base64', 'certificate-password', 'api-key',
+  'api-key-id', 'api-issuer-id', 'team-id', 'signing-identity',
 ];
 
 export function readInputs(env = process.env) {
@@ -19,7 +19,7 @@ export function validateInputs(inputs) {
     if (typeof value !== 'string' || value.trim() === '' || value.trim().startsWith('REPLACE_ME')) {
       throw new Error(`Apple signing input ${name} is missing or still a REPLACE_ME placeholder. Update the organization Actions settings.`);
     }
-    if (name !== 'certificate-base64' && /[\r\n\0]/.test(value)) {
+    if (!['certificate-base64', 'api-key'].includes(name) && /[\r\n\0]/.test(value)) {
       throw new Error(`Apple signing input ${name} must be a single line.`);
     }
   }
@@ -30,11 +30,35 @@ export function validateInputs(inputs) {
   if (!identity.startsWith('Developer ID Application: ') || !identity.endsWith(`(${inputs['team-id']})`)) {
     throw new Error('signing-identity must be a Developer ID Application identity for the expected Team ID.');
   }
+  if (!/^[A-Z0-9]{10}$/.test(inputs['api-key-id'])) {
+    throw new Error('api-key-id must contain exactly ten uppercase letters or digits.');
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inputs['api-issuer-id'])) {
+    throw new Error('api-issuer-id must be the App Store Connect team issuer UUID.');
+  }
+  validateAPIKey(inputs['api-key']);
   const encoded = inputs['certificate-base64'].replace(/\s/g, '');
   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded) || encoded === '') {
     throw new Error('certificate-base64 is not valid Base64. Export the certificate and private key together as PKCS#12.');
   }
   return Buffer.from(encoded, 'base64');
+}
+
+export function validateAPIKey(value) {
+  const pem = value.trim();
+  if (!/^-----BEGIN PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PRIVATE KEY-----$/.test(pem)) {
+    throw new Error('api-key must contain the raw unencrypted PKCS#8 PEM (.p8), including its BEGIN and END PRIVATE KEY lines. Do not Base64-encode it.');
+  }
+  let key;
+  try {
+    key = createPrivateKey({ key: pem, format: 'pem', type: 'pkcs8' });
+  } catch {
+    // Crypto parse errors must not echo any supplied private-key material.
+    throw new Error('api-key is not a valid unencrypted PKCS#8 private key.');
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('api-key must be an EC P-256 App Store Connect team private key.');
+  }
 }
 
 export function commandFile(filename, name, value) {
@@ -154,7 +178,7 @@ export function setupAppleSigning(inputs, {
     throw new Error('Apple signing credentials must not be used by a pull request workflow.');
   }
   if (!env.RUNNER_TEMP) throw new Error('RUNNER_TEMP is required.');
-  for (const name of ['certificate-base64', 'certificate-password', 'apple-id', 'app-specific-password']) addMask(inputs[name]);
+  for (const name of ['certificate-base64', 'certificate-password', 'api-key']) addMask(inputs[name]);
   const originalSearchList = parseSearchList(run('/usr/bin/security', ['list-keychains', '-d', 'user'], 'Read original keychain search list'));
   const tempRoot = fs.realpathSync(env.RUNNER_TEMP);
   const directory = fs.mkdtempSync(path.join(tempRoot, PREFIX));
@@ -197,7 +221,13 @@ export function setupAppleSigning(inputs, {
     saveState(stateFile, state);
     run('/usr/bin/security', ['list-keychains', '-d', 'user', '-s', keychain, ...originalSearchList], 'Add temporary keychain to search list');
     const profile = 'go-extras-notary';
-    run('/usr/bin/xcrun', ['notarytool', 'store-credentials', profile, '--apple-id', inputs['apple-id'], '--team-id', inputs['team-id'], '--password', inputs['app-specific-password'], '--keychain', keychain], 'Validate and store Apple notarization credentials');
+    const apiKeyFile = path.join(directory, `AuthKey_${inputs['api-key-id']}.p8`);
+    try {
+      fs.writeFileSync(apiKeyFile, `${inputs['api-key'].trim()}\n`, { mode: 0o600, flag: 'wx' });
+      run('/usr/bin/xcrun', ['notarytool', 'store-credentials', profile, '--key', apiKeyFile, '--key-id', inputs['api-key-id'], '--issuer', inputs['api-issuer-id'], '--keychain', keychain], 'Validate and store App Store Connect team API credentials');
+    } finally {
+      fs.rmSync(apiKeyFile, { force: true });
+    }
     output('keychain-path', keychain);
     output('notary-profile', profile);
     output('signing-identity', fingerprint);

@@ -12,7 +12,7 @@ anything for notarization.
 
 | Action | Purpose |
 | --- | --- |
-| [`actions/setup-apple-signing`](actions/setup-apple-signing) | Validate and import a Developer ID Application identity into an isolated keychain; validate notarization credentials and store a temporary `notarytool` profile. |
+| [`actions/setup-apple-signing`](actions/setup-apple-signing) | Validate and import a Developer ID Application identity into an isolated keychain; validate an App Store Connect team API key and store a temporary `notarytool` profile. |
 | [`actions/cleanup-apple-signing`](actions/cleanup-apple-signing) | Delete the temporary credentials immediately after signing and notarization. The setup action also registers automatic post-job cleanup. |
 
 Both actions are dependency-free JavaScript actions using Node.js 24 and native
@@ -29,9 +29,9 @@ The [Test signing infrastructure](.github/workflows/test.yml) workflow runs
 credential-free unit tests. It uses a public test certificate and mocked
 keychain operations; it never contacts Apple's notarization service.
 
-After replacing the three placeholder secrets, run
+After supplying the certificate and App Store Connect team API key settings, run
 [Validate Apple signing credentials](https://github.com/go-extras/.github/actions/workflows/validate-apple-signing.yml)
 manually on `master`. It validates the certificate, private key, expected
-publisher, and Apple notarization credentials, then removes the temporary
+publisher, and API credentials for notarization, then removes the temporary
 keychain. This validation is separate from the final native verification of a
 specific signed release.

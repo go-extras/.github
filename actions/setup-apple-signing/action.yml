@@ -1,0 +1,35 @@
+name: Set up Apple Developer ID signing
+description: Import an isolated signing identity and notarization profile, with automatic cleanup.
+inputs:
+  certificate-base64:
+    description: Base64-encoded PKCS#12 containing the Developer ID Application certificate and private key.
+    required: true
+  certificate-password:
+    description: Password protecting the PKCS#12 export.
+    required: true
+  apple-id:
+    description: Apple account used for notarization.
+    required: true
+  app-specific-password:
+    description: Apple app-specific password used only to create a temporary notarytool profile.
+    required: true
+  team-id:
+    description: Expected ten-character Apple Developer Team ID.
+    required: true
+  signing-identity:
+    description: Exact Developer ID Application certificate common name.
+    required: true
+outputs:
+  keychain-path:
+    description: Isolated keychain to pass to codesign and notarytool.
+  notary-profile:
+    description: Profile name to use with notarytool --keychain-profile.
+  signing-identity:
+    description: SHA-1 fingerprint of the validated certificate, accepted by codesign --sign.
+  state-path:
+    description: Cleanup state for the optional early-cleanup action.
+runs:
+  using: node24
+  main: main.mjs
+  post: post.mjs
+  post-if: always()

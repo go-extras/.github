@@ -1,0 +1,9 @@
+name: Clean up Apple signing credentials
+description: Remove this job's temporary Apple credentials before running the signed software.
+inputs:
+  state-path:
+    description: state-path output from setup-apple-signing in the same job.
+    required: true
+runs:
+  using: node24
+  main: main.mjs

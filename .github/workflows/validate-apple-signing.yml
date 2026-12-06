@@ -1,0 +1,40 @@
+name: Validate Apple signing credentials
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-apple-signing-credentials
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'go-extras/.github' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Validate certificate, private key, and notarization credentials
+        id: apple
+        uses: ./actions/setup-apple-signing
+        with:
+          certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          app-specific-password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          signing-identity: ${{ vars.APPLE_SIGNING_IDENTITY }}
+      - name: Remove credentials
+        if: always() && steps.apple.outputs.state-path != ''
+        uses: ./actions/cleanup-apple-signing
+        with:
+          state-path: ${{ steps.apple.outputs.state-path }}
+      - name: Record result
+        run: |
+          printf '%s\n' 'Certificate, private key, publisher identity, and Apple notarization credentials validated.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'No binary was signed and no notarization submission was created. Signing is reserved for release preparation.' >> "$GITHUB_STEP_SUMMARY"
